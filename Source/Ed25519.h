@@ -2,7 +2,9 @@
 // MeloWave Pump - Ed25519 (RFC 8032) verification, header-only, offline.
 //
 // Compact field arithmetic (radix 2^51, extended twisted-Edwards
-// coordinates) + SHA-512. The plugin only calls verify(); sign() and
+// coordinates) + SHA-512. Plain portable C++17 (128-bit products are
+// built from 32-bit halves) so MSVC compiles it too. The plugin only
+// calls verify(); sign() and
 // publicKeyFromSeed() exist so the standalone licence tests can build
 // throwaway keypairs without any external dependency. No network, no
 // JUCE, no dynamic allocation in the verify path beyond small vectors.
@@ -121,21 +123,72 @@ inline Fe feSub(const Fe& f, const Fe& g)
 }
 inline Fe feNeg(const Fe& f) { return feSub(feZero(), f); }
 
+// ---- portable 128-bit helpers (MSVC has no 128-bit integer type) ----
+// 64x64 -> 128 multiplication via 32-bit halves: plain C++17, identical
+// results on GCC, Clang and MSVC (x64/x86/ARM), no intrinsics needed.
+struct U128 { uint64_t lo, hi; };
+inline U128 mul128(uint64_t a, uint64_t b)
+{
+    const uint64_t aLo = (uint32_t) a, aHi = a >> 32;
+    const uint64_t bLo = (uint32_t) b, bHi = b >> 32;
+    const uint64_t p0 = aLo * bLo;
+    const uint64_t p1 = aLo * bHi;
+    const uint64_t p2 = aHi * bLo;
+    const uint64_t p3 = aHi * bHi;
+    const uint64_t mid = (p0 >> 32) + (uint32_t) p1 + (uint32_t) p2;
+    U128 r;
+    r.lo = (mid << 32) | (uint32_t) p0;
+    r.hi = p3 + (p1 >> 32) + (p2 >> 32) + (mid >> 32);
+    return r;
+}
+inline U128 add128(U128 x, U128 y)
+{
+    x.lo += y.lo;
+    if (x.lo < y.lo) ++x.hi;
+    x.hi += y.hi;
+    return x;
+}
+inline U128 add128(U128 x, uint64_t y)
+{
+    x.lo += y;
+    if (x.lo < y) ++x.hi;
+    return x;
+}
+// 19 * x, for x < 2^115 (always true for the limb products below).
+inline U128 mul19(U128 x)
+{
+    U128 m = mul128(x.lo, 19);
+    m.hi += x.hi * 19;
+    return m;
+}
+// x >> 51 as uint64_t, for x < 2^115 (always true for the sums below).
+inline uint64_t shr51(U128 x) { return (x.hi << 13) | (x.lo >> 51); }
+
 inline Fe feMul(const Fe& f, const Fe& g)
 {
-    __int128 s0 = (__int128)f.v[0]*g.v[0] + 19*((__int128)f.v[1]*g.v[4] + (__int128)f.v[2]*g.v[3] + (__int128)f.v[3]*g.v[2] + (__int128)f.v[4]*g.v[1]);
-    __int128 s1 = (__int128)f.v[0]*g.v[1] + (__int128)f.v[1]*g.v[0] + 19*((__int128)f.v[2]*g.v[4] + (__int128)f.v[3]*g.v[3] + (__int128)f.v[4]*g.v[2]);
-    __int128 s2 = (__int128)f.v[0]*g.v[2] + (__int128)f.v[1]*g.v[1] + (__int128)f.v[2]*g.v[0] + 19*((__int128)f.v[3]*g.v[4] + (__int128)f.v[4]*g.v[3]);
-    __int128 s3 = (__int128)f.v[0]*g.v[3] + (__int128)f.v[1]*g.v[2] + (__int128)f.v[2]*g.v[1] + (__int128)f.v[3]*g.v[0] + 19*((__int128)f.v[4]*g.v[4]);
-    __int128 s4 = (__int128)f.v[0]*g.v[4] + (__int128)f.v[1]*g.v[3] + (__int128)f.v[2]*g.v[2] + (__int128)f.v[3]*g.v[1] + (__int128)f.v[4]*g.v[0];
+    U128 s0 = add128(mul128(f.v[0], g.v[0]),
+                     mul19(add128(add128(mul128(f.v[1], g.v[4]), mul128(f.v[2], g.v[3])),
+                                  add128(mul128(f.v[3], g.v[2]), mul128(f.v[4], g.v[1])))));
+    U128 s1 = add128(add128(mul128(f.v[0], g.v[1]), mul128(f.v[1], g.v[0])),
+                     mul19(add128(add128(mul128(f.v[2], g.v[4]), mul128(f.v[3], g.v[3])),
+                                  mul128(f.v[4], g.v[2]))));
+    U128 s2 = add128(add128(add128(mul128(f.v[0], g.v[2]), mul128(f.v[1], g.v[1])),
+                            mul128(f.v[2], g.v[0])),
+                     mul19(add128(mul128(f.v[3], g.v[4]), mul128(f.v[4], g.v[3]))));
+    U128 s3 = add128(add128(add128(mul128(f.v[0], g.v[3]), mul128(f.v[1], g.v[2])),
+                            add128(mul128(f.v[2], g.v[1]), mul128(f.v[3], g.v[0]))),
+                     mul19(mul128(f.v[4], g.v[4])));
+    U128 s4 = add128(add128(mul128(f.v[0], g.v[4]), mul128(f.v[1], g.v[3])),
+                     add128(add128(mul128(f.v[2], g.v[2]), mul128(f.v[3], g.v[1])),
+                            mul128(f.v[4], g.v[0])));
     Fe h;
-    __int128 c;
-    c = s0 >> 51; h.v[0] = (uint64_t)(s0 & MASK51); s1 += c;
-    c = s1 >> 51; h.v[1] = (uint64_t)(s1 & MASK51); s2 += c;
-    c = s2 >> 51; h.v[2] = (uint64_t)(s2 & MASK51); s3 += c;
-    c = s3 >> 51; h.v[3] = (uint64_t)(s3 & MASK51); s4 += c;
-    c = s4 >> 51; h.v[4] = (uint64_t)(s4 & MASK51);
-    h.v[0] += (uint64_t)c * 19;
+    uint64_t c;
+    c = shr51(s0); h.v[0] = s0.lo & MASK51; s1 = add128(s1, c);
+    c = shr51(s1); h.v[1] = s1.lo & MASK51; s2 = add128(s2, c);
+    c = shr51(s2); h.v[2] = s2.lo & MASK51; s3 = add128(s3, c);
+    c = shr51(s3); h.v[3] = s3.lo & MASK51; s4 = add128(s4, c);
+    c = shr51(s4); h.v[4] = s4.lo & MASK51;
+    h.v[0] += c * 19;
     feCarry(h);
     return h;
 }
@@ -164,14 +217,15 @@ inline Fe feFromBytes(const uint8_t s[32])
     Fe h = feZero();
     for (int i = 31; i >= 0; --i)
     {
-        __int128 carry = s[i];
+        // h.v[j] < 2^52 here, so h.v[j] * 256 + carry < 2^60: uint64_t is enough.
+        uint64_t carry = s[i];
         for (int j = 0; j < 5; ++j)
         {
-            __int128 cur = (__int128)h.v[j] * 256 + carry;
-            h.v[j] = (uint64_t)(cur & MASK51);
+            uint64_t cur = h.v[j] * 256 + carry;
+            h.v[j] = cur & MASK51;
             carry = cur >> 51;
         }
-        h.v[0] += (uint64_t)carry * 19;
+        h.v[0] += carry * 19;
     }
     feCarry(h);
     return h;
@@ -187,8 +241,8 @@ inline void feToBytes(const Fe& fIn, uint8_t out[32])
         uint64_t diff[5]; int borrow = 0;
         for (int i = 0; i < 5; ++i)
         {
-            __int128 cur = (__int128)h.v[i] - (__int128)p[i] - borrow;
-            if (cur < 0) { cur += (__int128)1 << 51; borrow = 1; } else borrow = 0;
+            int64_t cur = (int64_t) h.v[i] - (int64_t) p[i] - borrow;
+            if (cur < 0) { cur += (int64_t) 1 << 51; borrow = 1; } else borrow = 0;
             diff[i] = (uint64_t)cur;
         }
         if (borrow == 0) { for (int i = 0; i < 5; ++i) h.v[i] = diff[i]; }
@@ -198,12 +252,14 @@ inline void feToBytes(const Fe& fIn, uint8_t out[32])
     uint64_t words[4] = {0,0,0,0};
     for (int i = 4; i >= 0; --i)
     {
-        __int128 carry = h.v[i];
+        uint64_t carry = h.v[i];
         for (int j = 0; j < 4; ++j)
         {
-            __int128 cur = (__int128)words[j] * ((__int128)1 << 51) + carry;
-            words[j] = (uint64_t)cur;
-            carry = cur >> 64;
+            // cur = words[j] * 2^51 + carry, as a portable 128-bit value
+            U128 cur{ words[j] << 51, words[j] >> 13 };
+            cur = add128(cur, carry);
+            words[j] = cur.lo;
+            carry = cur.hi;
         }
     }
     for (int i = 0; i < 4; ++i)
@@ -335,12 +391,14 @@ inline void scAccDoubleAdd(uint64_t acc[4], int bit)
     for (int i = 3; i >= 0; --i) { if (acc[i] != L[i]) { ge = acc[i] > L[i]; break; } }
     if (ge)
     {
-        __int128 borrow = 0;
+        uint64_t borrow = 0;
         for (int i = 0; i < 4; ++i)
         {
-            __int128 cur = (__int128)acc[i] - (__int128)L[i] - borrow;
-            if (cur < 0) { cur += (__int128)1 << 64; borrow = 1; } else borrow = 0;
-            acc[i] = (uint64_t)cur;
+            uint64_t nb = (acc[i] < L[i]) ? 1 : 0;
+            uint64_t tmp = acc[i] - L[i];
+            if (borrow) { if (tmp == 0) nb = 1; tmp -= 1; }
+            acc[i] = tmp;
+            borrow = nb;
         }
     }
 }
@@ -355,7 +413,7 @@ inline void scReduce512(const uint8_t in[64], uint8_t out[32])
 }
 inline void scMulMod(const uint8_t a[32], const uint8_t b[32], uint8_t out[32])
 {
-    // 32-bit limb schoolbook: avoids __int128 overflow of 64x64 products.
+    // 32-bit limb schoolbook: avoids 128-bit overflow of 64x64 products.
     uint32_t aw[8], bw[8], pw[16] = {0};
     for (int i = 0; i < 8; ++i)
     {
@@ -382,11 +440,11 @@ inline void scMulMod(const uint8_t a[32], const uint8_t b[32], uint8_t out[32])
 inline void scAddMod(const uint8_t a[32], const uint8_t b[32], uint8_t out[32])
 {
     uint8_t sum[64] = {0};
-    __int128 carry = 0;
+    uint32_t carry = 0;
     for (int i = 0; i < 32; ++i)
     {
-        __int128 cur = (__int128)a[i] + b[i] + carry;
-        sum[i] = (uint8_t)cur;
+        uint32_t cur = (uint32_t) a[i] + b[i] + carry;
+        sum[i] = (uint8_t) cur;
         carry = cur >> 8;
     }
     sum[32] = (uint8_t)carry;
