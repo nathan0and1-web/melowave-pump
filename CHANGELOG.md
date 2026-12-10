@@ -6,6 +6,7 @@
 - Lien d'achat réel branché dans le plugin : https://payhip.com/b/kOoXF.
 - Vérification de licence toujours 100 % hors-ligne, sans dépendance externe.
 - Correctif de portabilité MSVC : l'arithmétique Ed25519 n'utilise plus le type 128 bits spécifique à GCC/Clang (multiplication 64×64→128 portable en moitiés 32 bits), ce qui débloque la compilation Windows ; résultats bit-exacts, clés inchangées.
+- Correction de l'encodage des textes français : les libellés accentués de l'interface et des paramètres (« Réduction », « Décalage », « Médiums », placeholder de la clé…) s'affichaient en mojibake (« RÃ©duction ») car ils transitaient par des littéraux char* convertis implicitement en juce::String (ASCII uniquement). Ils sont maintenant décodés explicitement en UTF-8 (String::fromUTF8) et la compilation MSVC utilise /utf-8.
 
 ## v1.0.0 — 2026-12-10
 

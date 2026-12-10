@@ -3,6 +3,16 @@ project(MeloWavePump VERSION 1.0.1 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# French UI strings are UTF-8 literals (sources are UTF-8 without BOM) decoded
+# with juce::String::fromUTF8. Make MSVC read sources and emit literals as
+# UTF-8 too, instead of the system codepage, so the bytes reaching fromUTF8
+# are correct on every machine.
+if(MSVC)
+    add_compile_options(/utf-8)
+else()
+    add_compile_options(-finput-charset=UTF-8 -fexec-charset=UTF-8)
+endif()
+
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/libs/JUCE/CMakeLists.txt")
     add_subdirectory(libs/JUCE)
 else()
