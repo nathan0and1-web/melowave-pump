@@ -31,11 +31,12 @@ jobs:
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release
       - name: Build
         run: cmake --build build --config Release --parallel 4
-      - name: Run DSP tests
+      - name: Run DSP + licence tests
         shell: bash
         run: |
           if [ -f build/engine_test ]; then ./build/engine_test; fi
           if [ -f build/Release/engine_test.exe ]; then ./build/Release/engine_test.exe; fi
+          LT=$(find build -name 'LicenseTest*' -type f | head -1); if [ -n "$LT" ]; then "$LT"; fi
       - name: Package
         shell: bash
         run: |
@@ -99,8 +100,8 @@ jobs:
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0
-          name: MeloWave Pump v1.0.0
+          tag_name: v1.0.1
+          name: MeloWave Pump v1.0.1
           files: "*.zip"
           generate_release_notes: true
   release-macos:
@@ -117,9 +118,9 @@ jobs:
           path: MeloWavePump-macOS
       - name: Zip macOS artefact
         run: zip -r MeloWavePump-macOS.zip MeloWavePump-macOS
-      - name: Append macOS zip to the v1.0.0 release
+      - name: Append macOS zip to the v1.0.1 release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0
-          name: MeloWave Pump v1.0.0
+          tag_name: v1.0.1
+          name: MeloWave Pump v1.0.1
           files: MeloWavePump-macOS.zip
