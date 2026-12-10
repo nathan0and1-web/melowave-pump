@@ -52,7 +52,7 @@ Linux : copie le `.vst3` dans `~/.vst3`.
 - **Essai gratuit 14 jours**, toutes fonctions, démarré au premier lancement. Aucune clé demandée pour essayer.
 - Après l'essai, le plugin se charge toujours mais laisse passer l'audio **sans ducking** (aucune coupure de son), jusqu'à activation.
 - **Achat : 14 €** sur Payhip (paiement PayPal ou carte) — clé de licence livrée automatiquement par e-mail, **3 activations** (machines) par clé, **remboursement 14 jours** sans question.
-- Activation : colle ta clé (elle commence par `MWP1.`) dans le panneau licence en haut du plugin, bouton **Activer**. La vérification est **100 % hors-ligne** (signature RSA) : aucune connexion internet requise, jamais.
+- Activation : colle ta clé (elle commence par `MWP2.`) dans le panneau licence en haut du plugin, bouton **Activer**. La vérification est **100 % hors-ligne** (signature Ed25519) : aucune connexion internet requise, jamais.
 - Support : réponds à l'e-mail de confirmation d'achat Payhip.
 
 ## Dépannage
@@ -62,7 +62,7 @@ Linux : copie le `.vst3` dans `~/.vst3`.
 - **Ça pompe mais pas en rythme** : en Sync, vérifie que le transport du DAW joue ; essaie Shift pour recaler, ou le mode Sidechain si ton kick est hors grille.
 - **Clics** : augmente le Lissage.
 - **« Essai terminé »** : active ta clé dans le panneau licence, ou achète-la via le bouton « Acheter sur Payhip ».
-- **« Clé invalide »** : copie la clé entière depuis l'e-mail d'achat (elle est longue, commence par `MWP1.`), sans espace ni retour à la ligne. Si le message dit « autre machine », clique simplement sur **Activer** sur le nouvel ordinateur.
+- **« Clé invalide »** : copie la clé entière depuis l'e-mail d'achat (96 caractères, elle commence par `MWP2.`), sans espace ni retour à la ligne. Si le message dit « autre machine », clique simplement sur **Activer** sur le nouvel ordinateur.
 
 ## Démo audio
 

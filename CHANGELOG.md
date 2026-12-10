@@ -1,5 +1,11 @@
 # Changelog — MeloWave Pump
 
+## v1.0.1 — 2026-12-10
+
+- Clés de licence courtes Ed25519 (format MWP2, 96 caractères) compatibles avec la limite de 100 caractères des clés importées dans Payhip ; pool de 10 000 clés. Les clés RSA MWP1 de la v1.0.0 (383 caractères) n'ont jamais été vendues.
+- Lien d'achat réel branché dans le plugin : https://payhip.com/b/kOoXF.
+- Vérification de licence toujours 100 % hors-ligne, sans dépendance externe.
+
 ## v1.0.0 — 2026-12-10
 
 Première version.

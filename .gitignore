@@ -6,6 +6,6 @@ libs/
 dist/
 artefacts/
 .DS_Store
-# Licence signing material - the RSA private key and key pool must
+# Licence signing material - the Ed25519 private key and key pool must
 # never be committed or shipped.
 tools/keys/
