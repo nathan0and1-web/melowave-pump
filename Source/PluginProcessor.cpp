@@ -6,7 +6,7 @@ using namespace juce;
 static AudioProcessorValueTreeState::ParameterLayout makeLayout() {
     AudioProcessorValueTreeState::ParameterLayout layout;
     auto pct = [](const char* id, const char* name, float def) {
-        return std::make_unique<AudioParameterFloat>(ParameterID{id,1}, name, NormalisableRange<float>(0.f,100.f,0.1f), def,
+        return std::make_unique<AudioParameterFloat>(ParameterID{id,1}, String::fromUTF8(name), NormalisableRange<float>(0.f,100.f,0.1f), def,
             AudioParameterFloatAttributes().withLabel("%"));
     };
     layout.add(pct("mix","Mix",80.f));
@@ -17,7 +17,7 @@ static AudioProcessorValueTreeState::ParameterLayout makeLayout() {
     layout.add(std::make_unique<AudioParameterChoice>(ParameterID{"rate",1},"Rythme",rates,2));
     layout.add(std::make_unique<AudioParameterChoice>(ParameterID{"mode",1},"Mode",StringArray{"Sync","Sidechain","MIDI"},0));
     layout.add(pct("smooth","Lissage",20.f));
-    layout.add(std::make_unique<AudioParameterFloat>(ParameterID{"shift",1},"Décalage",NormalisableRange<float>(-25.f,25.f,0.1f),0.f,AudioParameterFloatAttributes().withLabel("%")));
+    layout.add(std::make_unique<AudioParameterFloat>(ParameterID{"shift",1},String::fromUTF8("Décalage"),NormalisableRange<float>(-25.f,25.f,0.1f),0.f,AudioParameterFloatAttributes().withLabel("%")));
     layout.add(std::make_unique<AudioParameterFloat>(ParameterID{"threshold",1},"Seuil SC",NormalisableRange<float>(-60.f,0.f,0.1f),-24.f,AudioParameterFloatAttributes().withLabel("dB")));
     layout.add(std::make_unique<AudioParameterBool>(ParameterID{"multiband",1},"Multibande",false));
     layout.add(pct("lowAmt","Graves",100.f)); layout.add(pct("midAmt","Médiums",100.f)); layout.add(pct("highAmt","Aigus",100.f));

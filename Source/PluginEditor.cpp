@@ -82,9 +82,9 @@ MeloWavePumpEditor::MeloWavePumpEditor(MeloWavePumpProcessor& p): AudioProcessor
     lnf.setColour(ComboBox::textColourId,kText); lnf.setColour(ToggleButton::textColourId,kText);
     title.setFont(Font(24.f,Font::bold)); title.setColour(Label::textColourId,kAccent); addAndMakeVisible(title);
     addAndMakeVisible(curve);
-    setupSlider(mixS,"Mix"); setupSlider(curveS,"Courbe"); setupSlider(smoothS,"Lissage"); setupSlider(shiftS,"Décalage");
+    setupSlider(mixS,"Mix"); setupSlider(curveS,"Courbe"); setupSlider(smoothS,"Lissage"); setupSlider(shiftS,String::fromUTF8("Décalage"));
     threshS.setSliderStyle(Slider::LinearHorizontal); threshS.setTextBoxStyle(Slider::TextBoxRight,false,60,16); addAndMakeVisible(threshS);
-    setupSlider(lowS,"Graves"); setupSlider(midS,"Médiums"); setupSlider(highS,"Aigus");
+    setupSlider(lowS,"Graves"); setupSlider(midS,String::fromUTF8("Médiums")); setupSlider(highS,"Aigus");
     for(int i=0;i<melowave::PumpEngine::kNumShapes;i++) shapeBox.addItem(melowave::PumpEngine::shapeName(i),i+1);
     for(int i=0;i<melowave::PumpEngine::kNumRates;i++) rateBox.addItem(melowave::PumpEngine::rateName(i),i+1);
     modeBox.addItemList({"Sync","Sidechain","MIDI"},1);
@@ -104,12 +104,12 @@ MeloWavePumpEditor::MeloWavePumpEditor(MeloWavePumpProcessor& p): AudioProcessor
     // licence panel
     addAndMakeVisible(licenseLabel); addAndMakeVisible(licenseError);
     licenseLabel.setFont(13.f); licenseError.setFont(11.f); licenseError.setColour(Label::textColourId,Colour(0xfff87171));
-    keyEditor.setTextToShowWhenEmpty("Clé de licence MWP2.… (reçue par e-mail)",Colours::grey); addAndMakeVisible(keyEditor);
+    keyEditor.setTextToShowWhenEmpty(String::fromUTF8("Clé de licence MWP2.… (reçue par e-mail)"),Colours::grey); addAndMakeVisible(keyEditor);
     addAndMakeVisible(activateBtn); addAndMakeVisible(buyBtn);
     activateBtn.onClick=[this]{ proc.license.activateWithKey(keyEditor.getText()); updateLicenseUI(); };
     buyBtn.onClick=[]{ URL(mwpump::licenseconfig::PAYHIP_PRODUCT_URL).launchInDefaultBrowser(); };
     // slider captions (French)
-    auto cap=[this](Label& l,const char* t){ l.setText(t,dontSendNotification); l.setFont(11.f); l.setJustificationType(Justification::centred); addAndMakeVisible(l); };
+    auto cap=[this](Label& l,const char* t){ l.setText(String::fromUTF8(t),dontSendNotification); l.setFont(11.f); l.setJustificationType(Justification::centred); addAndMakeVisible(l); };
     cap(mixLab,"Mix"); cap(curveLab,"Courbe"); cap(smoothLab,"Lissage"); cap(shiftLab,"Décalage");
     cap(threshLab,"Seuil SC"); cap(lowLab,"Graves"); cap(midLab,"Médiums"); cap(highLab,"Aigus");
     proc.license.addChangeListener(this);
@@ -120,8 +120,8 @@ MeloWavePumpEditor::~MeloWavePumpEditor(){ proc.license.removeChangeListener(thi
 void MeloWavePumpEditor::changeListenerCallback(ChangeBroadcaster*){ updateLicenseUI(); }
 void MeloWavePumpEditor::updateLicenseUI(){
     auto st=proc.license.getState();
-    if(st==mwpump::LicenseState::Activated) licenseLabel.setText("Activé — merci !",dontSendNotification);
-    else if(st==mwpump::LicenseState::TrialExpired) licenseLabel.setText("Essai terminé — active ta licence",dontSendNotification);
+    if(st==mwpump::LicenseState::Activated) licenseLabel.setText(String::fromUTF8("Activé — merci !"),dontSendNotification);
+    else if(st==mwpump::LicenseState::TrialExpired) licenseLabel.setText(String::fromUTF8("Essai terminé — active ta licence"),dontSendNotification);
     else licenseLabel.setText("Essai J-"+String(proc.license.getTrialDaysLeft())+" (plugin complet)",dontSendNotification);
     licenseError.setText(proc.license.getLastError(),dontSendNotification);
     bool showKey = st!=mwpump::LicenseState::Activated;
@@ -129,9 +129,9 @@ void MeloWavePumpEditor::updateLicenseUI(){
 }
 void MeloWavePumpEditor::timerCallback(){
     curve.repaint();
-    bpmLabel.setText(String(proc.uiBpm.load(),1)+" BPM"+(proc.uiPlaying.load()?" ▶":""),dontSendNotification);
+    bpmLabel.setText(String(proc.uiBpm.load(),1)+" BPM"+(proc.uiPlaying.load()?String::fromUTF8(" ▶"):String()),dontSendNotification);
     float g=proc.uiGain.load(); float db=g>0.001f?20.f*std::log10(g):-60.f;
-    grLabel.setText("Réduction : "+String(db,1)+" dB",dontSendNotification);
+    grLabel.setText(String::fromUTF8("Réduction : ")+String(db,1)+" dB",dontSendNotification);
 }
 void MeloWavePumpEditor::paint(Graphics& g){ g.fillAll(kBg); }
 void MeloWavePumpEditor::resized(){
