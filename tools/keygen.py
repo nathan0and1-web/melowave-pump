@@ -1,119 +1,184 @@
 #!/usr/bin/env python3
-"""MeloWave Pump - générateur de clés de licence signées RSA (vente Payhip).
+"""MeloWave Pump - générateur de clés de licence signées Ed25519 (vente Payhip).
 
-Format de clé : MWP1.<payload base64url>.<signature base64url>
-  payload  : "PUMP|<serial>|<YYYYMMDD>|3" (le 4e champ = activations max ;
-             un 5e champ e-mail optionnel peut suivre, vide pour le pool)
-  signature: RSA PKCS#1 v1.5 SHA-256 du payload (clé privée RSA-2048)
+Format de clé (v1.0.1, compatible avec la limite Payhip de 100 caractères) :
+    MWP2.<base64url sans padding de 68 octets>   -> 96 caractères au total
+    68 octets = serial 4 octets (big-endian) || signature Ed25519 (64 octets)
+    message signé = "PUMP|MWP-000001|3" (produit | serial | activations max)
 
 Usage :
-    python3 tools/keygen.py            # génère/réutilise la paire de clés,
-                                       # écrit l'en-tête public, le pool de
-                                       # 500 clés et la clé de test
-    python3 tools/keygen.py 1000       # pool de 1000 clés
+    python3 tools/keygen.py            # pool de 10 000 clés (max Payhip)
+    python3 tools/keygen.py 500        # pool de 500 clés
 
 Sorties :
-    tools/keys/private.pem   CLÉ PRIVÉE - ne jamais committer ni partager
-    tools/keys/pool.csv      clés à importer dans Payhip (une par ligne)
-    tools/keys/test-key.txt  clé de test pour Nathan
+    tools/keys/private.pem   CLÉ PRIVÉE Ed25519 - ne jamais committer/partager
+    tools/keys/pool.csv      clés à importer dans Payhip (une par ligne,
+                             sans en-tête, serials MWP-000001..MWP-010000)
+    tools/keys/test-key.txt  clé de test pour Nathan (serial MWP-999999,
+                             hors pool, jamais vendue)
+    tools/keys/promo-keys.txt  5 clés promo gratuites (serials
+                             MWP-100001..MWP-100005), HORS pool Payhip :
+                             ne jamais les importer dans Payhip
     Source/LicensePublicKey.h  clé publique embarquée dans le plugin
 
-La paire de clés n'est générée qu'une fois : si tools/keys/private.pem
-existe déjà, elle est réutilisée (les clés déjà vendues restent valides).
-Dépendances : openssl en ligne de commande uniquement.
+La paire Ed25519 n'est générée qu'une fois : si tools/keys/private.pem
+contient déjà une clé Ed25519, elle est réutilisée (les clés déjà vendues
+restent valides). Une ancienne clé RSA (format MWP1, v1.0.0) est archivée
+en tools/keys/private-rsa-v1.pem.bak et remplacée : les clés MWP1 n'ont
+jamais été vendues (produit non publié en v1.0.0).
+
+Dépendance : le module Python `cryptography` (pip install cryptography).
 """
 import base64
-import datetime
 import os
-import re
-import subprocess
 import sys
+
+try:
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+        Ed25519PrivateKey,
+    )
+except ImportError:
+    sys.exit("Module 'cryptography' manquant : pip install cryptography")
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KEYS_DIR = os.path.join(ROOT, "tools", "keys")
 PRIVATE_PEM = os.path.join(KEYS_DIR, "private.pem")
+RSA_BACKUP = os.path.join(KEYS_DIR, "private-rsa-v1.pem.bak")
 POOL_CSV = os.path.join(KEYS_DIR, "pool.csv")
 TEST_KEY = os.path.join(KEYS_DIR, "test-key.txt")
+PROMO_KEYS = os.path.join(KEYS_DIR, "promo-keys.txt")
+PROMO_SERIALS = list(range(100001, 100006))
 PUBLIC_HEADER = os.path.join(ROOT, "Source", "LicensePublicKey.h")
 
-
-def run(cmd, **kw):
-    return subprocess.run(cmd, check=True, capture_output=True, **kw)
+PRODUCT = "PUMP"
+MAX_ACTIVATIONS = 3
+TEST_SERIAL = 999999
+MAX_KEY_LEN = 100  # limite Payhip par clé importée
 
 
 def b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).decode().rstrip("=")
 
 
-def ensure_keypair() -> bool:
-    """Returns True if a fresh keypair was generated."""
+def serial_str(serial: int) -> str:
+    return f"MWP-{serial:06d}"
+
+
+def message_for(serial: int) -> bytes:
+    return f"{PRODUCT}|{serial_str(serial)}|{MAX_ACTIVATIONS}".encode()
+
+
+def make_key(priv: Ed25519PrivateKey, serial: int) -> str:
+    sig = priv.sign(message_for(serial))
+    assert len(sig) == 64
+    return "MWP2." + b64url(serial.to_bytes(4, "big") + sig)
+
+
+def ensure_keypair():
+    """Returns (private_key, fresh_bool). Archives a legacy RSA key."""
     os.makedirs(KEYS_DIR, exist_ok=True)
     if os.path.exists(PRIVATE_PEM):
-        return False
-    run(["openssl", "genpkey", "-algorithm", "RSA",
-         "-pkeyopt", "rsa_keygen_bits:2048", "-out", PRIVATE_PEM])
+        with open(PRIVATE_PEM, "rb") as f:
+            data = f.read()
+        try:
+            key = serialization.load_pem_private_key(data, password=None)
+        except ValueError:
+            key = None
+        if isinstance(key, Ed25519PrivateKey):
+            return key, False
+        # Legacy RSA key (MWP1 / v1.0.0): archive, never delete silently.
+        if not os.path.exists(RSA_BACKUP):
+            os.rename(PRIVATE_PEM, RSA_BACKUP)
+            print(f"Ancienne clé RSA archivée : {RSA_BACKUP}")
+        else:
+            sys.exit(f"{PRIVATE_PEM} n'est pas Ed25519 et {RSA_BACKUP} existe déjà : "
+                     "vérifie manuellement avant de continuer.")
+    key = Ed25519PrivateKey.generate()
+    pem = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+    with open(PRIVATE_PEM, "wb") as f:
+        f.write(pem)
     os.chmod(PRIVATE_PEM, 0o600)
-    return True
+    return key, True
 
 
-def public_numbers():
-    """Returns (exponent_hex, modulus_hex) lowercase, no leading zeros."""
-    mod = run(["openssl", "rsa", "-in", PRIVATE_PEM, "-modulus", "-noout"],
-              text=True).stdout.strip()
-    modulus_hex = mod.split("=", 1)[1].strip().lstrip("0").lower() or "0"
-    text = run(["openssl", "rsa", "-in", PRIVATE_PEM, "-text", "-noout"],
-               text=True).stdout
-    m = re.search(r"publicExponent:\s*\d+\s*\(0x([0-9a-fA-F]+)\)", text)
-    if not m:
-        m = re.search(r"Exponent:\s*\d+\s*\(0x([0-9a-fA-F]+)\)", text)
-    exponent_hex = m.group(1).lstrip("0").lower() or "0"
-    return exponent_hex, modulus_hex
-
-
-def write_public_header(exponent_hex, modulus_hex):
-    key_string = f"{exponent_hex},{modulus_hex}"
-    content = f"""// MeloWave Pump - clé publique RSA de vérification des licences.
-// Généré par tools/keygen.py. La clé privée correspondante reste chez
-// MeloWave Studio (tools/keys/private.pem, jamais publiée).
-// Format juce::RSAKey : "exposant_hex,modulus_hex".
-#pragma once
-namespace mwpump::licenseconfig {{
-inline constexpr const char* RSA_PUBLIC_KEY =
-    "{key_string}";
-}} // namespace mwpump::licenseconfig
-"""
+def write_public_header(pub_raw: bytes) -> None:
+    assert len(pub_raw) == 32
+    rows = []
+    for i in range(0, 32, 8):
+        rows.append("    " + ", ".join(f"0x{b:02x}" for b in pub_raw[i:i + 8]) + ",")
+    content = (
+        "// MeloWave Pump - clé publique Ed25519 de vérification des licences.\n"
+        "// Généré par tools/keygen.py. La clé privée correspondante reste chez\n"
+        "// MeloWave Studio (tools/keys/private.pem, jamais publiée).\n"
+        "#pragma once\n"
+        "#include <cstdint>\n"
+        "namespace mwpump::licenseconfig {\n"
+        "inline constexpr uint8_t ED25519_PUBLIC_KEY[32] = {\n"
+        + "\n".join(rows) + "\n"
+        "};\n"
+        f'inline constexpr const char* ED25519_PUBLIC_KEY_HEX = "{pub_raw.hex()}";\n'
+        "} // namespace mwpump::licenseconfig\n"
+    )
     with open(PUBLIC_HEADER, "w") as f:
         f.write(content)
 
 
-def sign_payload(payload: str) -> str:
-    sig = run(["openssl", "dgst", "-sha256", "-sign", PRIVATE_PEM],
-              input=payload.encode()).stdout
-    return f"MWP1.{b64url(payload.encode())}.{b64url(sig)}"
+def verify_key(pub, key: str) -> int:
+    """Returns the serial if the key is valid, else raises."""
+    assert key.startswith("MWP2."), "préfixe MWP2. manquant"
+    raw = base64.urlsafe_b64decode(key[5:] + "=" * (-len(key[5:]) % 4))
+    assert len(raw) == 68, f"longueur décodée {len(raw)} != 68"
+    serial = int.from_bytes(raw[:4], "big")
+    pub.verify(raw[4:], message_for(serial))  # lève InvalidSignature si faux
+    return serial
 
 
 def main() -> None:
-    pool_size = int(sys.argv[1]) if len(sys.argv) > 1 else 500
-    fresh = ensure_keypair()
-    exponent_hex, modulus_hex = public_numbers()
-    write_public_header(exponent_hex, modulus_hex)
+    pool_size = int(sys.argv[1]) if len(sys.argv) > 1 else 10000
+    if not (1 <= pool_size <= 10000):
+        sys.exit("La taille du pool doit être entre 1 et 10000 (max Payhip).")
 
-    today = datetime.date.today().strftime("%Y%m%d")
-    keys = []
-    for i in range(1, pool_size + 1):
-        payload = f"PUMP|MWP-{i:06d}|{today}|3"
-        keys.append(sign_payload(payload))
+    priv, fresh = ensure_keypair()
+    pub = priv.public_key()
+    write_public_header(pub.public_bytes_raw())
+
+    keys = [make_key(priv, i) for i in range(1, pool_size + 1)]
+
+    # Auto-vérification complète avant écriture : signature, longueur, unicité.
+    serials = [verify_key(pub, k) for k in keys]
+    assert serials == list(range(1, pool_size + 1)), "serials du pool incorrects"
+    assert len(set(keys)) == len(keys), "clés dupliquées dans le pool"
+    max_len = max(len(k) for k in keys)
+    assert max_len <= MAX_KEY_LEN, f"clé trop longue : {max_len} > {MAX_KEY_LEN}"
+
     with open(POOL_CSV, "w") as f:
         f.write("\n".join(keys) + "\n")
 
-    test_key = sign_payload(f"PUMP|NATHAN-TEST|{today}|3")
+    test_key = make_key(priv, TEST_SERIAL)
+    assert verify_key(pub, test_key) == TEST_SERIAL
+    assert len(test_key) <= MAX_KEY_LEN
     with open(TEST_KEY, "w") as f:
         f.write(test_key + "\n")
 
-    print(f"Paire RSA-2048 : {'générée' if fresh else 'réutilisée'} ({PRIVATE_PEM})")
+    # Clés promo gratuites (vidéo publicitaire) : hors pool Payhip.
+    promo = [make_key(priv, s) for s in PROMO_SERIALS]
+    assert [verify_key(pub, k) for k in promo] == PROMO_SERIALS
+    assert all(len(k) <= MAX_KEY_LEN for k in promo)
+    assert not (set(promo) & set(keys)), "clé promo présente dans le pool !"
+    with open(PROMO_KEYS, "w") as f:
+        f.write("\n".join(promo) + "\n")
+
+    print(f"Paire Ed25519 : {'générée' if fresh else 'réutilisée'} ({PRIVATE_PEM})")
     print(f"Clé publique écrite : {PUBLIC_HEADER}")
-    print(f"Pool Payhip : {len(keys)} clés -> {POOL_CSV}")
-    print(f"Clé de test : {TEST_KEY}")
+    print(f"Pool Payhip : {len(keys)} clés (MWP-000001..MWP-{pool_size:06d}) -> {POOL_CSV}")
+    print(f"Longueur des clés : {max_len} caractères max (limite Payhip : {MAX_KEY_LEN})")
+    print(f"Clé de test (serial MWP-{TEST_SERIAL}) : {TEST_KEY}")
+    print(f"Clés promo (MWP-100001..MWP-100005, hors Payhip) : {PROMO_KEYS}")
     print("RAPPEL : tools/keys/private.pem ne doit jamais être committée ni partagée.")
 
 
