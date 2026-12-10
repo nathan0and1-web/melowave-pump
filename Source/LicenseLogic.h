@@ -2,20 +2,19 @@
 // Pure licence logic (no JUCE, no network) - shared by LicenseManager,
 // LicenseVerify and the standalone tests.
 //
-// Licence keys are RSA-signed (PKCS#1 v1.5, SHA-256) and sold through
-// Payhip: tools/keygen.py generates a pool of keys, Payhip delivers one
-// per purchase. Key format:
-//   MWP1.<payload base64url>.<signature base64url>
-//   payload = "PUMP|<serial>|<YYYYMMDD>|<activations>[|<email>]"
-// The plugin embeds only the RSA public key (LicensePublicKey.h) and
-// verifies signatures fully offline.
+// Licence keys are Ed25519-signed and sold through Payhip:
+// tools/keygen.py generates a pool of keys, Payhip delivers one per
+// purchase. Key format (v1.0.1, fits Payhip's 100-char key limit):
+//   "MWP2." + base64url(serial[4] big-endian || signature[64])  (96 chars)
+//   signed message = "PUMP|MWP-000001|3"  (product | serial | activations)
+// The plugin embeds only the Ed25519 public key (LicensePublicKey.h)
+// and verifies signatures fully offline (Ed25519.h).
 #include <string>
 #include <vector>
 #include <cstdint>
 #include <algorithm>
 #include <cmath>
 #include "LicenseConfig.h"
-#include "Sha256.h"
 
 namespace mwpump::licenselogic {
 
@@ -24,10 +23,11 @@ inline std::string trim(const std::string& s){
     size_t a=s.find_first_not_of(" \t\r\n"); if(a==std::string::npos) return "";
     size_t b=s.find_last_not_of(" \t\r\n"); return s.substr(a,b-a+1);
 }
-inline std::vector<std::string> split(const std::string& s,char sep){
-    std::vector<std::string> out; size_t start=0;
-    for(size_t i=0;i<=s.size();i++) if(i==s.size()||s[i]==sep){ out.push_back(s.substr(start,i-start)); start=i+1; }
-    return out;
+// Removes every whitespace character (pasted keys may be line-wrapped).
+inline std::string stripWhitespace(const std::string& s){
+    std::string o; o.reserve(s.size());
+    for(char c:s) if(c!=' '&&c!='\t'&&c!='\r'&&c!='\n') o+=c;
+    return o;
 }
 inline std::string bytesToHex(const std::vector<uint8_t>& b){
     static const char* h="0123456789abcdef"; std::string o; o.reserve(b.size()*2);
@@ -38,9 +38,6 @@ inline bool hexToBytes(const std::string& hex,std::vector<uint8_t>& out){
     auto val=[](char c)->int{ if(c>='0'&&c<='9')return c-'0'; if(c>='a'&&c<='f')return c-'a'+10; if(c>='A'&&c<='F')return c-'A'+10; return -1; };
     for(size_t i=0;i<hex.size();i+=2){ int hi=val(hex[i]),lo=val(hex[i+1]); if(hi<0||lo<0) return false; out.push_back((uint8_t)((hi<<4)|lo)); }
     return true;
-}
-inline std::vector<uint8_t> sha256Bytes(const std::string& input){
-    std::string hex=Sha256::hashHex(input); std::vector<uint8_t> out; hexToBytes(hex,out); return out;
 }
 
 // ---------- base64url ----------
@@ -69,71 +66,53 @@ inline std::string base64UrlEncode(const std::string& s){
     return base64UrlEncode(std::vector<uint8_t>(s.begin(),s.end()));
 }
 
-// ---------- key parsing ----------
+// ---------- key format MWP2 ----------
+inline std::string serialString(uint32_t serial){
+    std::string num=std::to_string(serial);
+    if(num.size()<6) num=std::string(6-num.size(),'0')+num;
+    return "MWP-"+num;
+}
+inline std::string signedMessage(uint32_t serial){
+    return std::string(licenseconfig::PRODUCT_CODE)+"|"+serialString(serial)
+         + "|"+std::to_string(licenseconfig::MAX_ACTIVATIONS);
+}
+// Builds a key string from a serial + 64-byte Ed25519 signature.
+inline std::string buildLicenseKey(uint32_t serial,const uint8_t signature[64]){
+    std::vector<uint8_t> raw;
+    raw.push_back((uint8_t)(serial>>24)); raw.push_back((uint8_t)(serial>>16));
+    raw.push_back((uint8_t)(serial>>8));  raw.push_back((uint8_t)serial);
+    raw.insert(raw.end(),signature,signature+64);
+    return "MWP2."+base64UrlEncode(raw);
+}
+
 struct ParsedKey {
     bool ok=false;
-    std::string error;            // machine-readable reason when !ok
-    std::string payload;          // decoded payload text
-    std::vector<uint8_t> signature;
-    std::string product, serial, date, email;
+    std::string error;            // "format" | "encoding" | "serial" | "signature"
+    std::string product;          // always licenseconfig::PRODUCT_CODE when ok
+    std::string serial;           // "MWP-000001"
+    uint32_t serialNumber=0;
     int activations=0;
+    std::string message;          // signed message rebuilt from the serial
+    std::vector<uint8_t> signature; // 64 bytes
 };
 inline ParsedKey parseLicenseKey(const std::string& keyIn){
     ParsedKey r;
-    std::string key=trim(keyIn);
-    auto parts=split(key,'.');
-    if(parts.size()!=3||parts[0]!="MWP1"){ r.error="format"; return r; }
-    std::vector<uint8_t> payloadBytes;
-    if(!base64UrlDecode(parts[1],payloadBytes)||payloadBytes.empty()){ r.error="payload"; return r; }
-    for(uint8_t b:payloadBytes) if(b<0x20||b>0x7e){ r.error="payload"; return r; }
-    r.payload.assign(payloadBytes.begin(),payloadBytes.end());
-    if(!base64UrlDecode(parts[2],r.signature)||r.signature.size()<64||r.signature.size()>1024){ r.error="signature"; return r; }
-    auto f=split(r.payload,'|');
-    if(f.size()<4){ r.error="fields"; return r; }
-    r.product=f[0]; r.serial=f[1]; r.date=f[2];
-    if(r.serial.empty()){ r.error="fields"; return r; }
-    if(r.date.size()!=8||r.date.find_first_not_of("0123456789")!=std::string::npos){ r.error="fields"; return r; }
-    try{ r.activations=std::stoi(f[3]); }catch(...){ r.error="fields"; return r; }
-    if(r.activations<1||r.activations>99){ r.error="fields"; return r; }
-    if(f.size()>4) r.email=f[4];
-    if(r.product!=licenseconfig::PRODUCT_CODE){ r.error="product"; return r; }
+    std::string key=stripWhitespace(keyIn);
+    const std::string prefix="MWP2.";
+    if(key.rfind(prefix,0)!=0){ r.error="format"; return r; }
+    std::string body=key.substr(prefix.size());
+    std::vector<uint8_t> raw;
+    if(!base64UrlDecode(body,raw)||raw.size()!=68){ r.error="encoding"; return r; }
+    // canonical form only (rejects truncated / re-padded variants)
+    if(base64UrlEncode(raw)!=body){ r.error="encoding"; return r; }
+    r.serialNumber=((uint32_t)raw[0]<<24)|((uint32_t)raw[1]<<16)|((uint32_t)raw[2]<<8)|(uint32_t)raw[3];
+    if(r.serialNumber<1||r.serialNumber>999999){ r.error="serial"; return r; }
+    r.signature.assign(raw.begin()+4,raw.end());
+    r.product=licenseconfig::PRODUCT_CODE;
+    r.serial=serialString(r.serialNumber);
+    r.activations=licenseconfig::MAX_ACTIVATIONS;
+    r.message=signedMessage(r.serialNumber);
     r.ok=true; return r;
-}
-
-// ---------- PKCS#1 v1.5 SHA-256 ----------
-inline const std::vector<uint8_t>& digestInfoSha256Prefix(){
-    static const std::vector<uint8_t> p={0x30,0x31,0x30,0x0d,0x06,0x09,0x60,0x86,0x48,0x01,0x65,0x03,0x04,0x02,0x01,0x05,0x00,0x04,0x20};
-    return p;
-}
-// Builds the encoded message EM = 00 01 FF..FF 00 || DigestInfo || H(payload)
-inline std::vector<uint8_t> buildPkcs1Sha256Block(const std::string& payload,size_t emSize){
-    auto hash=sha256Bytes(payload);
-    const auto& prefix=digestInfoSha256Prefix();
-    size_t tail=prefix.size()+hash.size();
-    std::vector<uint8_t> em;
-    if(emSize<tail+11) return em;
-    em.push_back(0x00); em.push_back(0x01);
-    for(size_t i=0;i<emSize-tail-3;i++) em.push_back(0xff);
-    em.push_back(0x00);
-    em.insert(em.end(),prefix.begin(),prefix.end());
-    em.insert(em.end(),hash.begin(),hash.end());
-    return em;
-}
-// Verifies a recovered EM (after the RSA public operation) against payload.
-inline bool verifyPkcs1Sha256(const std::vector<uint8_t>& em,const std::string& payload){
-    const auto& prefix=digestInfoSha256Prefix();
-    size_t tail=prefix.size()+32;
-    if(em.size()<tail+11) return false;
-    if(em[0]!=0x00||em[1]!=0x01) return false;
-    size_t i=2; while(i<em.size()&&em[i]==0xff) i++;
-    if(i<2+8) return false;                    // at least 8 FF bytes
-    if(i>=em.size()||em[i]!=0x00) return false;
-    i++;
-    if(em.size()-i!=tail) return false;
-    for(size_t j=0;j<prefix.size();j++) if(em[i+j]!=prefix[j]) return false;
-    auto hash=sha256Bytes(payload);
-    for(size_t j=0;j<32;j++) if(em[i+prefix.size()+j]!=hash[j]) return false;
-    return true;
 }
 
 // ---------- trial / activation helpers ----------

@@ -1,11 +1,11 @@
 //==============================================================================
-// MeloWave Pump - licence manager (Payhip / signed RSA keys)
+// MeloWave Pump - licence manager (Payhip / signed Ed25519 keys)
 //
 // States:
 //   Trial        : full plugin for TRIAL_DAYS from first launch.
 //   TrialExpired : audio passes through unducked (soft bypass) + banner
 //                  until a valid key is entered.
-//   Activated    : a valid MWP1 signed key (RSA PKCS#1 v1.5 SHA-256,
+//   Activated    : a valid MWP2 signed key (Ed25519,
 //                  verified fully offline against the embedded public
 //                  key) is bound to this machine's fingerprint.
 //
@@ -50,7 +50,7 @@ public:
     juce::String getLastError() const;
     juce::String getActivatedSerial() const;
 
-    // Try to activate with a user-entered MWP1 signed key (offline RSA
+    // Try to activate with a user-entered MWP2 signed key (offline Ed25519
     // verification). Returns true on success.
     bool activateWithKey (const juce::String& key);
 

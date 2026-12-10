@@ -104,7 +104,7 @@ MeloWavePumpEditor::MeloWavePumpEditor(MeloWavePumpProcessor& p): AudioProcessor
     // licence panel
     addAndMakeVisible(licenseLabel); addAndMakeVisible(licenseError);
     licenseLabel.setFont(13.f); licenseError.setFont(11.f); licenseError.setColour(Label::textColourId,Colour(0xfff87171));
-    keyEditor.setTextToShowWhenEmpty("Clé de licence MWP1.… (reçue par e-mail)",Colours::grey); addAndMakeVisible(keyEditor);
+    keyEditor.setTextToShowWhenEmpty("Clé de licence MWP2.… (reçue par e-mail)",Colours::grey); addAndMakeVisible(keyEditor);
     addAndMakeVisible(activateBtn); addAndMakeVisible(buyBtn);
     activateBtn.onClick=[this]{ proc.license.activateWithKey(keyEditor.getText()); updateLicenseUI(); };
     buyBtn.onClick=[]{ URL(mwpump::licenseconfig::PAYHIP_PRODUCT_URL).launchInDefaultBrowser(); };

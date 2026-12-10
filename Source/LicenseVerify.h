@@ -1,57 +1,23 @@
 #pragma once
-// RSA signature verification for MWP1 licence keys (JUCE side).
-// Uses juce::RSAKey for the public operation, then the pure PKCS#1 v1.5
-// SHA-256 check from LicenseLogic.h. Shared by LicenseManager and the
-// license_test console app.
-#include <juce_cryptography/juce_cryptography.h>
+// Ed25519 signature verification for MWP2 licence keys.
+// Pure offline check (Ed25519.h) shared by LicenseManager and the
+// license_test console app. No juce_cryptography needed anymore.
+#include <juce_core/juce_core.h>
+#include "Ed25519.h"
 #include "LicenseLogic.h"
 #include "LicensePublicKey.h"
 
 namespace mwpump::licenseverify {
 
-// Applies the RSA public operation to the signature and checks the
-// recovered PKCS#1 v1.5 block against the payload hash.
-// publicKeyString uses the juce::RSAKey format "exponent_hex,modulus_hex".
-inline bool verifySignature(const licenselogic::ParsedKey& parsed,
-                            const juce::String& publicKeyString)
-{
-    juce::RSAKey pub(publicKeyString);
-    if (!pub.isValid())
-        return false;
-
-    const auto modulusHex = publicKeyString.fromFirstOccurrenceOf(",", false, false);
-    const size_t modulusBytes = (size_t) modulusHex.length() / 2;
-    if (parsed.signature.size() != modulusBytes)
-        return false;
-
-    juce::BigInteger value;
-    value.parseString(juce::String(licenselogic::bytesToHex(parsed.signature)), 16);
-    if (value <= 0)
-        return false;
-    if (!pub.applyToValue(value))
-        return false;
-
-    juce::String hex = value.toString(16);
-    while ((size_t) hex.length() < modulusBytes * 2)
-        hex = "0" + hex;
-    if ((size_t) hex.length() != modulusBytes * 2)
-        return false;
-
-    std::vector<uint8_t> em;
-    if (!licenselogic::hexToBytes(hex.toStdString(), em))
-        return false;
-    return licenselogic::verifyPkcs1Sha256(em, parsed.payload);
-}
-
-// Full check: parse + product + RSA signature.
+// Full check: parse + Ed25519 signature against the given public key.
 // On failure, errorOut (if given) receives a machine-readable reason
-// ("format", "payload", "signature", "fields", "product", "rsa").
-inline bool verifyLicenseKey(const juce::String& key,
-                             const juce::String& publicKeyString,
+// ("format", "encoding", "serial", "signature").
+inline bool verifyLicenseKey(const std::string& key,
+                             const uint8_t publicKey[32],
                              licenselogic::ParsedKey* parsedOut = nullptr,
-                             juce::String* errorOut = nullptr)
+                             std::string* errorOut = nullptr)
 {
-    auto parsed = licenselogic::parseLicenseKey(key.toStdString());
+    auto parsed = licenselogic::parseLicenseKey(key);
     if (parsedOut != nullptr)
         *parsedOut = parsed;
     if (!parsed.ok)
@@ -60,21 +26,34 @@ inline bool verifyLicenseKey(const juce::String& key,
             *errorOut = parsed.error;
         return false;
     }
-    if (!verifySignature(parsed, publicKeyString))
+    if (!ed25519::verify(publicKey, parsed.message, parsed.signature.data()))
     {
         if (errorOut != nullptr)
-            *errorOut = "rsa";
+            *errorOut = "signature";
         return false;
     }
     return true;
 }
 
-// Production-key convenience wrapper.
+// JUCE-string wrapper against an explicit public key (tests).
+inline bool verifyLicenseKey(const juce::String& key,
+                             const uint8_t publicKey[32],
+                             licenselogic::ParsedKey* parsedOut = nullptr,
+                             juce::String* errorOut = nullptr)
+{
+    std::string reason;
+    const bool ok = verifyLicenseKey(key.toStdString(), publicKey, parsedOut, &reason);
+    if (!ok && errorOut != nullptr)
+        *errorOut = juce::String(reason);
+    return ok;
+}
+
+// Production-key convenience wrapper (embedded Ed25519 public key).
 inline bool verifyLicenseKey(const juce::String& key,
                              licenselogic::ParsedKey* parsedOut = nullptr,
                              juce::String* errorOut = nullptr)
 {
-    return verifyLicenseKey(key, juce::String(licenseconfig::RSA_PUBLIC_KEY), parsedOut, errorOut);
+    return verifyLicenseKey(key, licenseconfig::ED25519_PUBLIC_KEY, parsedOut, errorOut);
 }
 
 } // namespace mwpump::licenseverify

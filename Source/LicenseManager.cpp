@@ -1,5 +1,5 @@
 //==============================================================================
-// MeloWave Pump - licence manager implementation (signed RSA keys, offline)
+// MeloWave Pump - licence manager implementation (signed Ed25519 keys, offline)
 //==============================================================================
 
 #include "LicenseManager.h"
@@ -152,11 +152,11 @@ bool LicenseManager::activateWithKey (const juce::String& keyIn)
     {
         if (reason == "product")
             setError (juce::String::fromUTF8 ("Cette clé ne correspond pas à MeloWave Pump."));
-        else if (reason == "rsa")
+        else if (reason == "signature")
             setError (juce::String::fromUTF8 ("Clé invalide : la signature ne correspond pas. "
                                               "Vérifie que tu as copié la clé entière, sans espace."));
         else
-            setError (juce::String::fromUTF8 ("Format de clé non reconnu. La clé commence par « MWP1. » "
+            setError (juce::String::fromUTF8 ("Format de clé non reconnu. La clé commence par « MWP2. » "
                                               "et se trouve dans l'e-mail reçu après l'achat."));
         state = (getTrialDaysLeft() > 0) ? LicenseState::Trial : LicenseState::TrialExpired;
         sendChangeMessage();
