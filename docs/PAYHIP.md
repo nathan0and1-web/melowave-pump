@@ -8,7 +8,7 @@ Décision de Nathan (2026-12-10) : vendre 100 % PayPal via **Payhip plan Free Fo
 - **Prix** : 14 € (EUR)
 - **Couverture** : `docs/payhip-cover.png`
 - **Fichier livré** : `MeloWavePump-Windows.zip` (zip de la release GitHub) + guide FL Studio (README)
-- **Clés de licence** : importer `tools/keys/pool.csv` (500 clés signées RSA générées par `tools/keygen.py`, une clé délivrée par achat). Le pool et la clé privée ne sont jamais dans le dépôt git : régénérer le pool avec `python3 tools/keygen.py` sur la machine de Nathan (la paire RSA existante est réutilisée).
+- **Clés de licence** : importer `tools/keys/pool.csv` (10 000 clés signées Ed25519 générées par `tools/keygen.py`, une clé délivrée par achat, 96 caractères chacune — sous la limite Payhip de 100). Le pool et la clé privée ne sont jamais dans le dépôt git : régénérer le pool avec `python3 tools/keygen.py` sur la machine de Nathan (la paire Ed25519 existante est réutilisée).
 - **Réglages conseillés** : téléchargements limités (ex. 5), TVA UE/UK gérée par Payhip (réglage par défaut), remboursement 14 jours annoncé dans la description.
 
 ## Description (prête à coller)
@@ -33,7 +33,7 @@ sidechain, vst3, fl studio, edm, ducking, hardstyle, plugin audio, melowave, pum
 
 ## Licence — comment ça marche
 
-- Chaque clé du pool est signée RSA (PKCS#1 v1.5 SHA-256) : `MWP1.<payload>.<signature>`, payload `PUMP|<serial>|<date>|3`.
+- Chaque clé du pool est signée Ed25519 : `MWP2.<base64url(serial 4 octets + signature 64 octets)>`, message signé `PUMP|<serial>|3`.
 - Le plugin embarque uniquement la clé publique (`Source/LicensePublicKey.h`) et vérifie hors-ligne : aucune connexion requise pour activer.
 - La clé privée (`tools/keys/private.pem`) reste chez Nathan : sauvegarde-la hors du PC (clé USB / gestionnaire de mots de passe). Sans elle, impossible de générer de nouvelles clés valides.
 - Limite v1 assumée : la signature prouve un achat authentique et la clé se lie à la machine d'activation, mais le comptage strict des 3 activations entre machines demandera un petit serveur de licences (v1.1). Une clé partagée publiquement resterait techniquement valide : surveiller les partages et régénérer un nouveau pool (nouvelle paire) si besoin — les anciennes clés resteraient valides pour les acheteurs honnêtes tant que le plugin embarque l'ancienne clé publique ; un changement de paire impose une mise à jour du plugin.
