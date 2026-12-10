@@ -1,0 +1,11 @@
+build/
+libs/
+*.vst3
+*.component
+*.zip
+dist/
+artefacts/
+.DS_Store
+# Licence signing material - the RSA private key and key pool must
+# never be committed or shipped.
+tools/keys/
