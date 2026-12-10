@@ -1,52 +1,40 @@
-// MeloWave Pump - RSA licence verification tests (JUCE console app)
+// MeloWave Pump - Ed25519 licence verification tests (JUCE console app)
 //
-// Mode 1 (default, self-contained): generates a throwaway 1024-bit RSA
-// keypair with juce::RSAKey, signs a payload the same way tools/keygen.py
-// does (PKCS#1 v1.5 SHA-256), and checks the production verification
-// path accepts it and rejects tampered variants. No secrets in the repo.
+// Mode 1 (default, self-contained): builds a throwaway Ed25519 keypair
+// from a fixed seed with the in-repo Ed25519.h signer, signs licence
+// messages the same way tools/keygen.py does, and checks the production
+// verification path accepts valid keys and rejects tampered variants.
+// No secrets in the repo.
 //
 // Mode 2 (cross-test with the real keygen): pass the path of a key file
-// (e.g. tools/keys/test-key.txt); the key is verified against the
-// production public key embedded in the plugin, and tampered variants
-// of it must be rejected. This proves Python keygen -> C++ verifier
-// compatibility end to end.
+// (e.g. tools/keys/test-key.txt or a file holding the first pool key);
+// the key is verified against the production public key embedded in the
+// plugin, and tampered variants of it must be rejected. This proves
+// Python keygen -> C++ verifier compatibility end to end.
 #include <JuceHeader.h>
+#include "Ed25519.h"
 #include "LicenseLogic.h"
 #include "LicenseVerify.h"
 #include <cstdio>
+#include <cstring>
 
 using namespace mwpump;
 
 static int total = 0, failed = 0;
 #define CHECK(cond,msg) do{ total++; if(!(cond)){ failed++; std::printf("FAIL %s (line %d)\n",msg,__LINE__);} else std::printf("ok   %s\n",msg);}while(0)
 
-static juce::String signPayload (const std::string& payload, const juce::RSAKey& priv, size_t modulusBytes)
+static juce::String signSerial (const uint8_t seed[32], uint32_t serial)
 {
-    auto em = licenselogic::buildPkcs1Sha256Block (payload, modulusBytes);
-    juce::BigInteger m;
-    m.parseString (juce::String (licenselogic::bytesToHex (em)), 16);
-    if (! priv.applyToValue (m))
-        return {};
-    juce::String hex = m.toString (16);
-    while ((size_t) hex.length() < modulusBytes * 2)
-        hex = "0" + hex;
-    std::vector<uint8_t> sig;
-    licenselogic::hexToBytes (hex.toStdString(), sig);
-    return "MWP1." + juce::String (licenselogic::base64UrlEncode (payload))
-         + "." + juce::String (licenselogic::base64UrlEncode (sig));
+    uint8_t sig[64];
+    ed25519::sign (seed, licenselogic::signedMessage (serial), sig);
+    return juce::String (licenselogic::buildLicenseKey (serial, sig));
 }
 
-static juce::String tamperPayload (const juce::String& key)
+static juce::String tamperSerial (const juce::String& key)
 {
     auto parsed = licenselogic::parseLicenseKey (key.toStdString());
-    std::string p = parsed.payload;
-    auto pos = p.find ("MWP-");
-    if (pos != std::string::npos)
-        p[pos + 4] = (p[pos + 4] == '0' ? '1' : '0');
-    else if (! p.empty())
-        p[5] = (p[5] == 'A' ? 'B' : 'A');
-    return "MWP1." + juce::String (licenselogic::base64UrlEncode (p))
-         + "." + juce::String (licenselogic::base64UrlEncode (parsed.signature));
+    return juce::String (licenselogic::buildLicenseKey (parsed.serialNumber + 1,
+                                                        parsed.signature.data()));
 }
 
 static juce::String tamperSignature (const juce::String& key)
@@ -55,8 +43,7 @@ static juce::String tamperSignature (const juce::String& key)
     auto sig = parsed.signature;
     if (! sig.empty())
         sig[sig.size() / 2] ^= 0x01;
-    return "MWP1." + juce::String (licenselogic::base64UrlEncode (parsed.payload))
-         + "." + juce::String (licenselogic::base64UrlEncode (sig));
+    return juce::String (licenselogic::buildLicenseKey (parsed.serialNumber, sig.data()));
 }
 
 int main (int argc, char** argv)
@@ -71,60 +58,71 @@ int main (int argc, char** argv)
             return 1;
         }
         juce::String key = f.loadFileAsString().trim();
+        CHECK (key.length() <= 100, "keygen key fits Payhip 100-char limit");
         licenselogic::ParsedKey parsed;
         juce::String reason;
         bool ok = licenseverify::verifyLicenseKey (key, &parsed, &reason);
         CHECK (ok, "keygen key accepted by production verifier");
         if (! ok)
             std::printf ("     reason: %s\n", reason.toRawUTF8());
-        CHECK (parsed.product == "PUMP", "keygen key product = PUMP");
-        CHECK (! licenseverify::verifyLicenseKey (tamperPayload (key)), "keygen key, tampered payload rejected");
+        CHECK (parsed.product == "PUMP" && parsed.activations == 3, "keygen key fields parsed");
+        CHECK (! licenseverify::verifyLicenseKey (tamperSerial (key)), "keygen key, tampered serial rejected");
         CHECK (! licenseverify::verifyLicenseKey (tamperSignature (key)), "keygen key, tampered signature rejected");
+        CHECK (! licenseverify::verifyLicenseKey (key.dropLastCharacters (4)), "keygen key, truncated rejected");
         std::printf ("\n%d/%d licence cross-tests passed\n", total - failed, total);
         return failed ? 1 : 0;
     }
 
-    // Self-contained roundtrip with a throwaway keypair.
-    juce::RSAKey pub, priv;
-    const int seeds[] = { 12345, 67890, 424242, 20261210 };
-    juce::RSAKey::createKeyPair (pub, priv, 1024, seeds, 4);
-    CHECK (pub.isValid() && priv.isValid(), "throwaway RSA keypair generated");
-    const juce::String pubString = pub.toString();
-    const size_t modulusBytes = (size_t) pubString.fromFirstOccurrenceOf (",", false, false).length() / 2;
+    // Self-contained roundtrip with a throwaway keypair (fixed seed).
+    uint8_t seed[32];
+    for (int i = 0; i < 32; ++i) seed[i] = (uint8_t) (i * 7 + 1);
+    uint8_t pub[32];
+    ed25519::publicKeyFromSeed (seed, pub);
 
-    const std::string payload = "PUMP|MWP-000042|20261210|3";
-    juce::String key = signPayload (payload, priv, modulusBytes);
-    CHECK (key.startsWith ("MWP1."), "signed key has MWP1. prefix");
+    juce::String key = signSerial (seed, 42);
+    CHECK (key.startsWith ("MWP2."), "signed key has MWP2. prefix");
+    CHECK (key.length() == 96 && key.length() <= 100, "signed key is 96 chars (Payhip limit 100)");
 
     licenselogic::ParsedKey parsed;
     juce::String reason;
-    bool ok = licenseverify::verifyLicenseKey (key, pubString, &parsed, &reason);
+    bool ok = licenseverify::verifyLicenseKey (key, pub, &parsed, &reason);
     CHECK (ok, "valid signed key accepted");
     if (! ok)
         std::printf ("     reason: %s\n", reason.toRawUTF8());
-    CHECK (parsed.serial == "MWP-000042" && parsed.activations == 3, "payload fields parsed");
+    CHECK (parsed.serial == "MWP-000042" && parsed.activations == 3, "serial fields parsed");
 
-    CHECK (! licenseverify::verifyLicenseKey (tamperPayload (key), pubString), "tampered payload rejected");
-    CHECK (! licenseverify::verifyLicenseKey (tamperSignature (key), pubString), "tampered signature rejected");
+    // Tolerant pasting: spaces / line breaks inside the key are stripped.
+    juce::String wrapped = "  " + key.substring (0, 40) + "\n" + key.substring (40) + " \r\n";
+    CHECK (licenseverify::verifyLicenseKey (wrapped, pub), "key with pasted whitespace accepted");
 
-    juce::String wrongProduct = signPayload ("TUNE|MWP-000042|20261210|3", priv, modulusBytes);
+    CHECK (! licenseverify::verifyLicenseKey (tamperSerial (key), pub), "tampered serial rejected");
+    CHECK (! licenseverify::verifyLicenseKey (tamperSignature (key), pub), "tampered signature rejected");
+    CHECK (! licenseverify::verifyLicenseKey (key.dropLastCharacters (4), pub), "truncated key rejected");
+
+    // A key signed for another product must not verify (product is bound
+    // into the signed message).
+    uint8_t foreignSig[64];
+    ed25519::sign (seed, std::string ("TUNE|MWP-000042|3"), foreignSig);
+    juce::String wrongProduct = juce::String (licenselogic::buildLicenseKey (42, foreignSig));
     juce::String wrongReason;
-    CHECK (! licenseverify::verifyLicenseKey (wrongProduct, pubString, nullptr, &wrongReason)
-           && wrongReason == "product", "other-product key rejected as product mismatch");
+    CHECK (! licenseverify::verifyLicenseKey (wrongProduct, pub, nullptr, &wrongReason)
+           && wrongReason == "signature", "other-product key rejected");
 
-    juce::String withEmail = signPayload ("PUMP|MWP-000043|20261210|3|acheteur@exemple.fr", priv, modulusBytes);
-    CHECK (licenseverify::verifyLicenseKey (withEmail, pubString), "key with buyer e-mail field accepted");
+    // Serial 0 is not a sellable key.
+    uint8_t sig0[64];
+    ed25519::sign (seed, licenselogic::signedMessage (0), sig0);
+    CHECK (! licenseverify::verifyLicenseKey (juce::String (licenselogic::buildLicenseKey (0, sig0)), pub),
+           "serial 0 rejected");
 
-    CHECK (! licenseverify::verifyLicenseKey ("", pubString), "empty key rejected");
-    CHECK (! licenseverify::verifyLicenseKey ("MWP1-AAAA-BBBB-CCCC-DDDD", pubString), "old checksum format rejected");
-    CHECK (! licenseverify::verifyLicenseKey ("nimporte quoi", pubString), "garbage rejected");
+    CHECK (! licenseverify::verifyLicenseKey (juce::String (""), pub), "empty key rejected");
+    CHECK (! licenseverify::verifyLicenseKey (juce::String ("MWP1.AAAA.BBBB"), pub), "old MWP1 format rejected");
+    CHECK (! licenseverify::verifyLicenseKey (juce::String ("MWP1-AAAA-BBBB-CCCC-DDDD"), pub), "old checksum format rejected");
+    CHECK (! licenseverify::verifyLicenseKey (juce::String ("nimporte quoi"), pub), "garbage rejected");
 
     // A key signed by another keypair must not verify.
-    juce::RSAKey pub2, priv2;
-    const int seeds2[] = { 999, 31337, 271828, 141421 };
-    juce::RSAKey::createKeyPair (pub2, priv2, 1024, seeds2, 4);
-    juce::String foreign = signPayload (payload, priv2, modulusBytes);
-    CHECK (! licenseverify::verifyLicenseKey (foreign, pubString), "key from another keypair rejected");
+    uint8_t seed2[32];
+    for (int i = 0; i < 32; ++i) seed2[i] = (uint8_t) (i * 13 + 5);
+    CHECK (! licenseverify::verifyLicenseKey (signSerial (seed2, 42), pub), "key from another keypair rejected");
 
     std::printf ("\n%d/%d licence tests passed\n", total - failed, total);
     return failed ? 1 : 0;

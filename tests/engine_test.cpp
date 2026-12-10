@@ -72,36 +72,29 @@ int main(){
     p=PumpParams(); p.mode=0; p.bpm=120; e.prepare(44100); e.setParams(p);
     for(int i=0;i<11025;i++) e.processSample(1,1,0,0,oL,oR);
     CHECK(near(e.getPhase(),0.5f,0.03f),"sync free-run phase ~0.5 after quarter beat-cycle");
-    // ---- Licence logic (signed keys: parsing + PKCS#1, no network) ----
+    // ---- Licence logic (MWP2 keys: parsing, no network) ----
     using namespace mwpump::licenselogic;
     {
-        std::string payload="PUMP|MWP-000123|20261210|3";
-        std::vector<uint8_t> dummySig(256,0x42);
-        std::string key="MWP1."+base64UrlEncode(payload)+"."+base64UrlEncode(dummySig);
+        std::vector<uint8_t> dummySig(64,0x42);
+        std::string key=buildLicenseKey(123,dummySig.data());
         auto parsed=parseLicenseKey(key);
-        CHECK(parsed.ok,"MWP1 key parses");
-        CHECK(parsed.product=="PUMP"&&parsed.serial=="MWP-000123"&&parsed.activations==3,"payload fields parsed");
+        CHECK(parsed.ok,"MWP2 key parses");
+        CHECK(key.size()==96&&key.size()<=100,"MWP2 key is 96 chars (Payhip limit)");
+        CHECK(parsed.product=="PUMP"&&parsed.serial=="MWP-000123"&&parsed.activations==3,"key fields parsed");
+        CHECK(parsed.message=="PUMP|MWP-000123|3","signed message rebuilt");
         CHECK(parseLicenseKey("  "+key+" ").ok,"key with surrounding spaces parses");
+        CHECK(parseLicenseKey(key.substr(0,40)+"\n"+key.substr(40)).ok,"key with pasted line break parses");
         CHECK(!parseLicenseKey("").ok,"empty key rejected");
-        CHECK(!parseLicenseKey("MWP1-AAAA-BBBB-CCCC-DDDD").ok,"old checksum format rejected");
-        CHECK(!parseLicenseKey("MWP1.!!!.AAA").ok,"invalid base64 payload rejected");
-        std::string wrongProduct="MWP1."+base64UrlEncode(std::string("TUNE|MWP-000123|20261210|3"))+"."+base64UrlEncode(dummySig);
-        auto wp=parseLicenseKey(wrongProduct);
-        CHECK(!wp.ok&&wp.error=="product","other product rejected");
-        std::string shortSig="MWP1."+base64UrlEncode(payload)+"."+base64UrlEncode(std::vector<uint8_t>(10,1));
-        CHECK(!parseLicenseKey(shortSig).ok,"too-short signature rejected");
+        CHECK(!parseLicenseKey("MWP1.AAAA.BBBB").ok,"old MWP1 format rejected");
+        CHECK(!parseLicenseKey("MWP2.!!!").ok,"invalid base64 rejected");
+        CHECK(!parseLicenseKey(key.substr(0,key.size()-4)).ok,"truncated key rejected");
+        CHECK(!parseLicenseKey(buildLicenseKey(0,dummySig.data())).ok,"serial 0 rejected");
+        std::vector<uint8_t> shortRaw(10,1);
+        CHECK(!parseLicenseKey("MWP2."+base64UrlEncode(shortRaw)).ok,"too-short key body rejected");
         // base64url roundtrip
         std::vector<uint8_t> raw={0,1,2,250,251,252,253,254,255,10,20};
         std::vector<uint8_t> back; CHECK(base64UrlDecode(base64UrlEncode(raw),back)&&back==raw,"base64url roundtrip");
-        // PKCS#1 block build/verify roundtrip
-        auto em=buildPkcs1Sha256Block(payload,256);
-        CHECK(em.size()==256&&em[0]==0&&em[1]==1,"PKCS1 block shape");
-        CHECK(verifyPkcs1Sha256(em,payload),"PKCS1 block verifies");
-        CHECK(!verifyPkcs1Sha256(em,"PUMP|MWP-999999|20261210|3"),"PKCS1 block rejects other payload");
-        auto emBad=em; emBad[100]^=0xff;
-        CHECK(!verifyPkcs1Sha256(emBad,payload),"PKCS1 corrupted padding rejected");
-        auto emBad2=em; emBad2[255]^=0x01;
-        CHECK(!verifyPkcs1Sha256(emBad2,payload),"PKCS1 corrupted hash rejected");
+        CHECK(serialString(1)=="MWP-000001"&&serialString(10000)=="MWP-010000","serial formatting");
     }
     double t0=1700000000.0;
     CHECK(trialDaysLeft(t0,t0)==14,"trial day 0 = 14 left");
