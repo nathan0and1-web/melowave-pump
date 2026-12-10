@@ -5,6 +5,7 @@
 - Clés de licence courtes Ed25519 (format MWP2, 96 caractères) compatibles avec la limite de 100 caractères des clés importées dans Payhip ; pool de 10 000 clés. Les clés RSA MWP1 de la v1.0.0 (383 caractères) n'ont jamais été vendues.
 - Lien d'achat réel branché dans le plugin : https://payhip.com/b/kOoXF.
 - Vérification de licence toujours 100 % hors-ligne, sans dépendance externe.
+- Correctif de portabilité MSVC : l'arithmétique Ed25519 n'utilise plus le type 128 bits spécifique à GCC/Clang (multiplication 64×64→128 portable en moitiés 32 bits), ce qui débloque la compilation Windows ; résultats bit-exacts, clés inchangées.
 
 ## v1.0.0 — 2026-12-10
 
